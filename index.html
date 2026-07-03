@@ -706,9 +706,17 @@ textarea.blank.err{border-color:var(--wrong);background:#fef2f2}
     </div>
   </div>
 
-  <div class="shot-notice">
-    <strong>📸 กรุณาแคปหน้าจอนี้เป็นหลักฐาน</strong>
-    <p>และนำภาพหน้าจอไปส่งในกลุ่ม Line สำหรับแก้เกรด I เท่านั้น</p>
+  <div id="savePending" class="alert-box" style="display:none;text-align:center">
+    ⏳ กำลังบันทึกคะแนนเข้าระบบ กรุณารอสักครู่...
+  </div>
+  <div id="saveOk" class="shot-notice" style="display:none;background:#f0fdf4;border-color:#16a34a">
+    <strong style="color:#166534">✅ บันทึกคะแนนเข้าระบบเรียบร้อยแล้ว</strong>
+    <p style="color:#166534">กรุณาแคปหน้าจอนี้เป็นหลักฐาน และนำไปส่งในกลุ่ม Line สำหรับแก้เกรด I</p>
+  </div>
+  <div id="saveError" class="retry-box" style="display:none">
+    <p style="font-weight:700;margin-bottom:8px;color:#991b1b">⚠️ คะแนนคำนวณเรียบร้อยแล้ว แต่ยัง<u>บันทึกเข้าระบบไม่สำเร็จ</u></p>
+    <p style="font-size:.9rem;color:#7f1d1d;margin-bottom:14px">กรุณากดปุ่มด้านล่างเพื่อส่งอีกครั้ง (ไม่ต้องทำแบบฝึกหัดใหม่) หากยังไม่สำเร็จ ให้แคปหน้าจอนี้แล้วแจ้งอาจารย์ในกลุ่ม Line</p>
+    <button class="btn btn-primary" id="resendBtn" onclick="resendResult()" style="width:auto">🔄 ส่งคะแนนอีกครั้ง</button>
   </div>
 
   <div id="retryBox" class="retry-box" style="display:none">
@@ -864,6 +872,7 @@ const mc14a = [
 // ============================================================
 let student = {};
 let results = {};
+let lastSubmission = null;
 let allSubmissions = JSON.parse(localStorage.getItem('en1002_submissions') || '[]');
 let currentSection = 1;
 
@@ -1085,24 +1094,6 @@ function submitAll() {
     secScores: secScoresFlat
   };
 
-  // ── Send to Google Sheets via Apps Script ──
-  if (APPS_SCRIPT_URL && APPS_SCRIPT_URL !== 'YOUR_APPS_SCRIPT_URL_HERE') {
-    fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      mode: 'no-cors',           // Apps Script ต้องการ no-cors
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(sub)
-    })
-    .then(() => {
-      console.log('✅ ส่งข้อมูลไปยัง Google Sheets สำเร็จ');
-    })
-    .catch(err => {
-      console.warn('⚠️ ส่งข้อมูลไม่สำเร็จ:', err);
-    });
-  } else {
-    console.warn('⚠️ ยังไม่ได้ตั้งค่า APPS_SCRIPT_URL');
-  }
-
   // ── Backup: localStorage (fallback) ──
   try {
     const existing = JSON.parse(localStorage.getItem('en1002_submissions') || '[]');
@@ -1110,7 +1101,51 @@ function submitAll() {
     localStorage.setItem('en1002_submissions', JSON.stringify(existing));
   } catch(e) {}
 
+  lastSubmission = sub;                 // เก็บไว้เผื่อกด "ส่งอีกครั้ง"
   showResults(totalCorrect, totalAnswered, secScores);
+  saveToServer(sub);                    // ค่อยพยายามบันทึกเข้าระบบ
+}
+
+// ── บันทึกเข้า Google Sheets แล้ว "อ่านผลจริง" จากเซิร์ฟเวอร์ ──
+function saveToServer(sub) {
+  const okBox   = document.getElementById('saveOk');
+  const errBox  = document.getElementById('saveError');
+  const waitBox = document.getElementById('savePending');
+  if(okBox)   okBox.style.display   = 'none';
+  if(errBox)  errBox.style.display  = 'none';
+  if(waitBox) waitBox.style.display = 'block';
+
+  if (!APPS_SCRIPT_URL || APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL_HERE') {
+    if(waitBox) waitBox.style.display = 'none';
+    if(errBox)  errBox.style.display  = 'block';
+    return;
+  }
+
+  // ไม่ใส่ Content-Type และไม่ใช้ no-cors -> อ่านคำตอบจากเซิร์ฟเวอร์ได้จริง
+  fetch(APPS_SCRIPT_URL, { method: 'POST', body: JSON.stringify(sub) })
+    .then(function(r){ return r.json(); })
+    .then(function(data){
+      if(waitBox) waitBox.style.display = 'none';
+      if (data && data.status === 'ok') {
+        if(okBox) okBox.style.display = 'block';
+      } else {
+        if(errBox) errBox.style.display = 'block';
+      }
+    })
+    .catch(function(err){
+      if(waitBox) waitBox.style.display = 'none';
+      if(errBox)  errBox.style.display  = 'block';
+      console.warn('บันทึกไม่สำเร็จ:', err);
+    });
+}
+
+// ── ปุ่ม "ส่งคะแนนอีกครั้ง" (ไม่ต้องทำแบบฝึกหัดใหม่) ──
+function resendResult() {
+  if(!lastSubmission) return;
+  const btn = document.getElementById('resendBtn');
+  if(btn){ btn.disabled = true; btn.textContent = 'กำลังส่ง...'; }
+  saveToServer(lastSubmission);
+  setTimeout(function(){ if(btn){ btn.disabled = false; btn.textContent = '🔄 ส่งคะแนนอีกครั้ง'; } }, 2500);
 }
 
 function showResults(correct, answered, secScores) {
